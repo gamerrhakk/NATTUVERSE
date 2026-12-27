@@ -1,0 +1,18 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+# Large local GIS raw downloads and compiled binary archives (keep manifests & READMEs tracked)
+data/raw/*.pbf
+data/raw/*.osm
+data/raw/*.tif
+data/raw/*.zip
+data/raw/*.parquet
+data/elevation/*.tif
+data/landcover/*.tif
+data/processed/*.gpkg
+data/tiles/*.pmtiles

@@ -1,0 +1,70 @@
+{
+  "phase": "Phase 1 \u2014 Kerala Geographic Foundation",
+  "reference_area_km2": 38863.0,
+  "metric_crs": "EPSG:32643",
+  "zero_cost_manifest": {
+    "ok": true,
+    "entries": 7,
+    "issues": []
+  },
+  "layers": {
+    "state_boundary": {
+      "present": false,
+      "path": "data/boundaries/kerala_state.geojson",
+      "feature_count": 0,
+      "status": "missing"
+    },
+    "district_boundaries": {
+      "present": false,
+      "path": "data/boundaries/kerala_districts.geojson",
+      "feature_count": 0,
+      "status": "missing"
+    },
+    "roads": {
+      "present": false,
+      "path": "data/roads/kerala_roads.geojson",
+      "feature_count": 0,
+      "status": "missing"
+    },
+    "buildings": {
+      "present": false,
+      "path": "data/buildings/kerala_buildings.geojson",
+      "feature_count": 0,
+      "status": "missing"
+    },
+    "railways": {
+      "present": false,
+      "path": "data/roads/kerala_railways.geojson",
+      "feature_count": 0,
+      "status": "missing"
+    },
+    "water": {
+      "present": false,
+      "path": "data/water/kerala_water.geojson",
+      "feature_count": 0,
+      "status": "missing"
+    },
+    "poi": {
+      "present": false,
+      "path": "data/poi/kerala_poi.geojson",
+      "feature_count": 0,
+      "status": "missing"
+    }
+  },
+  "missing_layers": [
+    "state_boundary",
+    "district_boundaries",
+    "roads",
+    "buildings",
+    "railways",
+    "water",
+    "poi"
+  ],
+  "known_limitations": [
+    "OSM is community-mapped and incomplete for rural houses, road widths, and interior details.",
+    "No live traffic feed is included; simulated traffic uses road class and locality profiles.",
+    "Copernicus GLO-30 is a 30m DSM (vegetation + buildings), not bare-earth road-level elevation.",
+    "ESA WorldCover 10m cannot locate individual coconut trees or distinguish all paddy fields.",
+    "Google Open Buildings v3 provides AI roof footprints only (no shop/house/hospital subtype)."
+  ]
+}

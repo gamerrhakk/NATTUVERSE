@@ -1,0 +1,48 @@
+{
+  "manifestVersion": "1.0.0",
+  "project": "NATTUVERSE: Kerala",
+  "brandingPolicy": "100% original fictional Kerala manufacturers, emblems, and liveries. Zero copyrighted brand logos or trademarks.",
+  "budgetPolicy": "Zero paid APIs or paid asset packs. All active runtime 3D geometry, textures, and audio are generated procedurally in Three.js & Web Audio API.",
+  "sources": [
+    {
+      "id": "nattuverse-procedural-vehicles",
+      "kind": "original_procedural",
+      "author": "NATTUVERSE Engine (In-Repo)",
+      "license": "Project Original (MIT-compatible)",
+      "status": "active",
+      "notes": "Multi-part procedural Three.js rigs for all 40+ vehicles across hatchbacks, SUVs, MPVs, modified cars, EVs, motorcycles, scooters, autorickshaws, pickups, heavy lorries, buses, tractors, construction rigs, and emergency vehicles."
+    },
+    {
+      "id": "nattuverse-blender-pipeline",
+      "kind": "original_procedural_template",
+      "author": "NATTUVERSE Engine (tools/blender_vehicle_pipeline.py)",
+      "license": "Project Original (MIT-compatible)",
+      "status": "ready_for_offline_export",
+      "notes": "Editable Blender Python generator/exporter producing glTF 2.0 (.glb) templates with normalized pivots, wheel/steer hierarchies, and Rapier collision box metadata."
+    },
+    {
+      "id": "openfreemap-osm",
+      "kind": "open_geographic_data",
+      "author": "OpenFreeMap / OpenStreetMap contributors",
+      "license": "ODbL 1.0",
+      "status": "active",
+      "notes": "Live free vector tiles for real Kerala roads, building footprints, waterways, railways, landcover, and road names."
+    },
+    {
+      "id": "copernicus-dem-glo30",
+      "kind": "open_elevation_data",
+      "author": "European Space Agency / Copernicus DEM GLO-30 & AWS Terrain Tiles",
+      "license": "Free public open elevation licence (attribution required)",
+      "status": "active",
+      "notes": "Local Trivandrum GLO-30 DEM bundle plus live AWS Terrarium DEM fallback for mountains, hills, and valleys."
+    },
+    {
+      "id": "cc0-reference-catalog",
+      "kind": "optional_external_reference",
+      "author": "Public CC0 packs (e.g. Kenney Car Kit, Quaternius Vehicles)",
+      "license": "CC0 1.0 Universal (verified before optional local import)",
+      "status": "not_bundled",
+      "notes": "Optional future drop-in .glb replacement workflow via src/vehicles/glbLoader.ts. Not downloaded automatically to keep repo zero-404 and 100% original."
+    }
+  ]
+}

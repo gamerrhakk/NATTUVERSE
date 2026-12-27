@@ -1,0 +1,6 @@
+{
+  "name": "NATTUVERSE: Kerala",
+  "description": "Every road has a story. Explore a playable 3D vertical slice of Kerala across Fort Kochi, Alappuzha Backwaters, Town Market, and Munnar Tea Hills.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

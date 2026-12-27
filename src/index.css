@@ -1,0 +1,68 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --nv-bg: #0f1a16;
+    --nv-surface: rgba(16, 28, 24, 0.88);
+    --nv-surface-solid: #101c18;
+    --nv-surface-soft: rgba(24, 42, 35, 0.78);
+    --nv-border: rgba(232, 213, 178, 0.22);
+    --nv-gold: #e6b85c;
+    --nv-terracotta: #d46542;
+    --nv-emerald: #2ea87e;
+    --nv-cream: #f4ece0;
+    --nv-muted: #a6b7ae;
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background: var(--nv-bg);
+    color: var(--nv-cream);
+    font-family: 'Plus Jakarta Sans', 'Noto Sans Malayalam', system-ui, -apple-system, sans-serif;
+    user-select: none;
+  }
+}
+
+.font-display {
+  font-family: 'Bricolage Grotesque', 'Noto Sans Malayalam', system-ui, sans-serif;
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.font-ml {
+  font-family: 'Noto Sans Malayalam', 'Plus Jakarta Sans', system-ui, sans-serif;
+}
+
+.hud-stroke {
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.75), 0 0 2px rgba(0, 0, 0, 0.85);
+}
+
+/* Custom sleek scrollbars inside modals */
+.nv-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.nv-scroll::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.04);
+}
+.nv-scroll::-webkit-scrollbar-thumb {
+  background: rgba(230, 184, 92, 0.35);
+  border-radius: 3px;
+}
+.nv-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(230, 184, 92, 0.55);
+}

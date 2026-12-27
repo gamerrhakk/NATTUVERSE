@@ -1,0 +1,9 @@
+{
+  "grid_size_m": 512,
+  "ref_origin_wgs84": {
+    "lat": 10.45,
+    "lon": 76.25
+  },
+  "chunk_count": 0,
+  "chunks": []
+}

@@ -1,0 +1,128 @@
+[
+  {
+    "id": "kl-ekm-fortkochi",
+    "label": "Fort Kochi",
+    "labelMl": "ഫോർട്ട് കൊച്ചി",
+    "district": "Ernakulam",
+    "biome": "coastal",
+    "origin": {
+      "lat": 9.966,
+      "lon": 76.242
+    },
+    "boundsM": {
+      "halfW": 383.7,
+      "halfH": 334
+    },
+    "counts": {
+      "roads": 86,
+      "buildings": 491,
+      "water": 0,
+      "pois": 200
+    }
+  },
+  {
+    "id": "kl-alp-alappuzha",
+    "label": "Alappuzha Town",
+    "labelMl": "ആലപ്പുഴ",
+    "district": "Alappuzha",
+    "biome": "backwater",
+    "origin": {
+      "lat": 9.4985,
+      "lon": 76.3375
+    },
+    "boundsM": {
+      "halfW": 384.3,
+      "halfH": 334
+    },
+    "counts": {
+      "roads": 73,
+      "buildings": 823,
+      "water": 4,
+      "pois": 34
+    }
+  },
+  {
+    "id": "kl-idk-munnar",
+    "label": "Munnar Town",
+    "labelMl": "മൂന്നാർ",
+    "district": "Idukki",
+    "biome": "highland_ghat",
+    "origin": {
+      "lat": 10.089,
+      "lon": 77.0595
+    },
+    "boundsM": {
+      "halfW": 383.6,
+      "halfH": 334
+    },
+    "counts": {
+      "roads": 33,
+      "buildings": 142,
+      "water": 17,
+      "pois": 34
+    }
+  },
+  {
+    "id": "kl-tsr-round",
+    "label": "Thrissur Round",
+    "labelMl": "തൃശ്ശൂർ റൗണ്ട്",
+    "district": "Thrissur",
+    "biome": "midland_urban",
+    "origin": {
+      "lat": 10.5275,
+      "lon": 76.2145
+    },
+    "boundsM": {
+      "halfW": 383.1,
+      "halfH": 334
+    },
+    "counts": {
+      "roads": 44,
+      "buildings": 223,
+      "water": 3,
+      "pois": 41
+    }
+  },
+  {
+    "id": "kl-pkd-fort",
+    "label": "Palakkad Fort",
+    "labelMl": "പാലക്കാട് കോട്ട",
+    "district": "Palakkad",
+    "biome": "palakkad_plain",
+    "origin": {
+      "lat": 10.764,
+      "lon": 76.656
+    },
+    "boundsM": {
+      "halfW": 382.8,
+      "halfH": 334
+    },
+    "counts": {
+      "roads": 69,
+      "buildings": 259,
+      "water": 6,
+      "pois": 18
+    }
+  },
+  {
+    "id": "kl-kzd-smstreet",
+    "label": "Kozhikode SM Street",
+    "labelMl": "കോഴിക്കോട് മിഠായിത്തെരുവ്",
+    "district": "Kozhikode",
+    "biome": "malabar_heritage",
+    "origin": {
+      "lat": 11.2515,
+      "lon": 75.7825
+    },
+    "boundsM": {
+      "halfW": 382.1,
+      "halfH": 334
+    },
+    "counts": {
+      "roads": 75,
+      "buildings": 118,
+      "water": 1,
+      "pois": 48
+    }
+  }
+]
