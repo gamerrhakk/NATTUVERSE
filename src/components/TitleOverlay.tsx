@@ -74,7 +74,7 @@ export function TitleOverlay({ onPlay, onOpenMap, onOpenGarage }: TitleOverlayPr
         </div>
 
         <p className="text-[11px] text-[#d6ded9] hud-stroke tracking-[0.06em]">
-          WASD / Arrows Drive · Space Brake · F Walk · M Map · J Missions · G Garage · C Camera
+          WASD / Arrows Drive · Space Brake · L Lights · Q/E/Z Signals · F Walk · M Map · J Missions · G Garage · C Camera
         </p>
       </div>
     </div>

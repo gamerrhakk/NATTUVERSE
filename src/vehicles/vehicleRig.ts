@@ -1,6 +1,14 @@
 import * as THREE from 'three';
 import { VehicleSpec, VehicleTune, RIM_FINISHES } from '../data/vehicles';
 import { VehicleState } from '../physics/vehiclePhysics';
+import { computeTurnSignalActive, TurnSignalMode } from './vehicleRigMath';
+
+export interface VehicleLightingInput {
+  reversing: boolean;
+  turnSignal: TurnSignalMode;
+  elapsedSec: number;
+  characterId?: string;
+}
 
 export interface VehicleRig {
   root: THREE.Group;
@@ -15,7 +23,12 @@ export interface VehicleRig {
   wheelSpinners: THREE.Group[];
   headlightGlow: THREE.Mesh;
   applyTune: (tune: VehicleTune) => void;
-  updateFromState: (state: VehicleState, braking: boolean, headlightsOn: boolean) => void;
+  updateFromState: (
+    state: VehicleState,
+    braking: boolean,
+    headlightsOn: boolean,
+    lighting?: VehicleLightingInput
+  ) => void;
 }
 
 function createSculptedProfileGeometry(
@@ -54,6 +67,9 @@ interface DetailedAutoParts {
   rimMat: THREE.MeshStandardMaterial;
   headLightMat: THREE.MeshStandardMaterial;
   brakeLightMat: THREE.MeshStandardMaterial;
+  leftTurnMat: THREE.MeshStandardMaterial;
+  rightTurnMat: THREE.MeshStandardMaterial;
+  reverseMat: THREE.MeshStandardMaterial;
   frontSteerPivot: THREE.Group;
   handlebarPivot: THREE.Group;
   wheelSpinners: THREE.Group[]; // [front, rearL, rearR]
@@ -135,7 +151,24 @@ function buildDetailedKeralaAutoMesh(
     emissiveIntensity: 0.75,
     roughness: 0.22,
   });
-  const reverseMat = new THREE.MeshStandardMaterial({ color: 0xe8edf2, roughness: 0.25 });
+  const leftTurnMat = new THREE.MeshStandardMaterial({
+    color: 0xb06d08,
+    emissive: 0xff9500,
+    emissiveIntensity: 0.0,
+    roughness: 0.22,
+  });
+  const rightTurnMat = new THREE.MeshStandardMaterial({
+    color: 0xb06d08,
+    emissive: 0xff9500,
+    emissiveIntensity: 0.0,
+    roughness: 0.22,
+  });
+  const reverseMat = new THREE.MeshStandardMaterial({
+    color: 0xe8edf2,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.0,
+    roughness: 0.25,
+  });
 
   // 1. Ribbed Rubber Floor Pan & Rounded Step-in Sills
   const floorPan = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.09, 2.08), darkTrimMat);
@@ -328,7 +361,7 @@ function buildDetailedKeralaAutoMesh(
     blinkBody.rotation.x = Math.PI / 2;
     blinkBody.position.set(sx * 0.6, 0.84, -1.24);
     bodyGroup.add(blinkBody);
-    const blinkLens = new THREE.Mesh(new THREE.SphereGeometry(0.046, 10, 8), amberMat);
+    const blinkLens = new THREE.Mesh(new THREE.SphereGeometry(0.046, 10, 8), sx < 0 ? leftTurnMat : rightTurnMat);
     blinkLens.position.set(sx * 0.6, 0.84, -1.28);
     bodyGroup.add(blinkLens);
   }
@@ -342,7 +375,7 @@ function buildDetailedKeralaAutoMesh(
     brakeBulb.rotation.x = Math.PI / 2;
     brakeBulb.position.set(sx + (sx > 0 ? 0.05 : -0.05), 0.69, 1.33);
     bodyGroup.add(brakeBulb);
-    const turnBulb = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.065, 0.045), amberMat);
+    const turnBulb = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.065, 0.045), sx < 0 ? leftTurnMat : rightTurnMat);
     turnBulb.position.set(sx + (sx > 0 ? -0.05 : 0.05), 0.71, 1.33);
     bodyGroup.add(turnBulb);
     const revBulb = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.036, 0.045), reverseMat);
@@ -689,6 +722,9 @@ function buildDetailedKeralaAutoMesh(
     rimMat,
     headLightMat,
     brakeLightMat,
+    leftTurnMat,
+    rightTurnMat,
+    reverseMat,
     frontSteerPivot,
     handlebarPivot,
     wheelSpinners: [frontWheelSpinner, rearSpinners[0], rearSpinners[1]],
@@ -768,15 +804,29 @@ export function buildPlayerVehicleRig(
       wheelSpinners: auto.wheelSpinners,
       headlightGlow,
       applyTune,
-      updateFromState: (state: VehicleState, braking: boolean, headlightsOn: boolean) => {
+      updateFromState: (
+        state: VehicleState,
+        braking: boolean,
+        headlightsOn: boolean,
+        lighting?: VehicleLightingInput
+      ) => {
         auto.root.position.set(state.x, state.y, state.z);
         auto.root.rotation.set(0, state.heading, 0);
         const lift = (auto.bodyGroup.userData.lift as number) ?? 0;
         auto.bodyGroup.position.y = lift;
         auto.bodyGroup.rotation.set(state.pitch * 0.85, 0, -state.roll * 1.15);
 
-        auto.brakeLightMat.emissiveIntensity = braking ? 3.4 : headlightsOn ? 1.1 : 0.35;
-        auto.headLightMat.emissiveIntensity = headlightsOn ? 3.0 : 0.85;
+        const reversing = lighting?.reversing ?? state.gear < 0;
+        const turn = computeTurnSignalActive(
+          lighting?.turnSignal ?? 'off',
+          lighting?.elapsedSec ?? performance.now() * 0.001
+        );
+
+        auto.brakeLightMat.emissiveIntensity = braking ? 3.5 : headlightsOn ? 1.1 : 0.35;
+        auto.headLightMat.emissiveIntensity = headlightsOn ? 3.2 : 0.65;
+        auto.reverseMat.emissiveIntensity = reversing ? 3.0 : 0.0;
+        auto.leftTurnMat.emissiveIntensity = turn.left ? 3.4 : 0.0;
+        auto.rightTurnMat.emissiveIntensity = turn.right ? 3.4 : 0.0;
         headlightGlow.visible = headlightsOn;
 
         const steer = state.wheels[0]?.steerAngle ?? 0;
@@ -1063,20 +1113,37 @@ export function buildPlayerVehicleRig(
     }
   }
 
-  // Dual Projector LED Headlights, Fog Lamps, Amber Indicators & Sculpted LED Taillight Strip
-  const amberMat = new THREE.MeshStandardMaterial({
-    color: 0xf59e0b,
-    emissive: 0xff8c00,
-    emissiveIntensity: 0.75,
+  // Dual Projector LED Headlights, Fog Lamps, Amber Indicators, Reverse Lamps & Sculpted LED Taillight Strip
+  const leftTurnMat = new THREE.MeshStandardMaterial({
+    color: 0xb06d08,
+    emissive: 0xff9400,
+    emissiveIntensity: 0.0,
     roughness: 0.25,
   });
+  const rightTurnMat = new THREE.MeshStandardMaterial({
+    color: 0xb06d08,
+    emissive: 0xff9400,
+    emissiveIntensity: 0.0,
+    roughness: 0.25,
+  });
+  const reverseLightMat = new THREE.MeshStandardMaterial({
+    color: 0xdce4ea,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.0,
+    roughness: 0.2,
+  });
   for (const sx of [-1, 1]) {
+    const tMat = sx < 0 ? leftTurnMat : rightTurnMat;
     const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.11, 0.09), headLightMat);
     hl.position.set(sx * (w * 0.33), floorY + (isSuv ? 0.62 : 0.48), -halfL - 0.015);
     bodyGroup.add(hl);
     const drl = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.035, 0.1), drlMat);
     drl.position.set(sx * (w * 0.33), floorY + (isSuv ? 0.56 : 0.42), -halfL - 0.012);
     bodyGroup.add(drl);
+    // Front bumper corner amber indicator
+    const fTurn = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.055, 0.095), tMat);
+    fTurn.position.set(sx * (w * 0.44), floorY + (isSuv ? 0.62 : 0.48), -halfL - 0.01);
+    bodyGroup.add(fTurn);
     // Front fog-lamp pod recessed in bumper
     const fogPod = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.1, 0.09), trimMat);
     fogPod.position.set(sx * (w * 0.36), floorY + 0.25, -halfL - 0.02);
@@ -1086,16 +1153,19 @@ export function buildPlayerVehicleRig(
     fogLens.position.set(sx * (w * 0.36), floorY + 0.25, -halfL - 0.05);
     bodyGroup.add(fogLens);
     // Side mirror amber turn indicator
-    const blink = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.024, 0.04), amberMat);
+    const blink = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.024, 0.04), tMat);
     blink.position.set(sx * (w * 0.5 + 0.09), floorY + 0.68, -l * 0.18);
     bodyGroup.add(blink);
 
     const tl = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.1, 0.09), brakeLightMat);
     tl.position.set(sx * (w * 0.3), floorY + (isSuv ? 0.66 : 0.54), halfL + 0.025);
     bodyGroup.add(tl);
-    const rTurn = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.045, 0.08), amberMat);
-    rTurn.position.set(sx * (w * 0.34), floorY + (isSuv ? 0.58 : 0.46), halfL + 0.03);
+    const rTurn = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.048, 0.08), tMat);
+    rTurn.position.set(sx * (w * 0.38), floorY + (isSuv ? 0.58 : 0.46), halfL + 0.03);
     bodyGroup.add(rTurn);
+    const revLamp = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.042, 0.08), reverseLightMat);
+    revLamp.position.set(sx * (w * 0.22), floorY + (isSuv ? 0.58 : 0.46), halfL + 0.03);
+    bodyGroup.add(revLamp);
   }
   // Connected rear LED signature light strip for sedan/coupe/EV
   if (!isSuv && !isHatch) {
@@ -1286,15 +1356,29 @@ export function buildPlayerVehicleRig(
     wheelSpinners,
     headlightGlow,
     applyTune,
-    updateFromState: (state: VehicleState, braking: boolean, headlightsOn: boolean) => {
+    updateFromState: (
+      state: VehicleState,
+      braking: boolean,
+      headlightsOn: boolean,
+      lighting?: VehicleLightingInput
+    ) => {
       root.position.set(state.x, state.y, state.z);
       root.rotation.set(0, state.heading, 0);
       const lift = (bodyGroup.userData.lift as number) ?? 0;
       bodyGroup.position.y = lift;
       bodyGroup.rotation.set(state.pitch, 0, -state.roll);
 
-      brakeLightMat.emissiveIntensity = braking ? 3.2 : headlightsOn ? 0.95 : 0.28;
-      headLightMat.emissiveIntensity = headlightsOn ? 2.8 : 0.55;
+      const reversing = lighting?.reversing ?? state.gear < 0;
+      const turn = computeTurnSignalActive(
+        lighting?.turnSignal ?? 'off',
+        lighting?.elapsedSec ?? performance.now() * 0.001
+      );
+
+      brakeLightMat.emissiveIntensity = braking ? 3.5 : headlightsOn ? 1.05 : 0.28;
+      headLightMat.emissiveIntensity = headlightsOn ? 3.2 : 0.55;
+      reverseLightMat.emissiveIntensity = reversing ? 3.0 : 0.0;
+      leftTurnMat.emissiveIntensity = turn.left ? 3.5 : 0.0;
+      rightTurnMat.emissiveIntensity = turn.right ? 3.5 : 0.0;
       headlightGlow.visible = headlightsOn;
 
       for (let i = 0; i < 4; i++) {

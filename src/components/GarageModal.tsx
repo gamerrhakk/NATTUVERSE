@@ -11,11 +11,13 @@ import {
   getVehicleSpec,
 } from '../data/vehicles';
 import { X, RotateCcw } from 'lucide-react';
+import { DiscoveredGlbVehicle } from '../vehicles/glbRig';
 
 interface GarageModalProps {
   selectedVehicleId: string;
   currentTune: VehicleTune;
   credits: number;
+  glbVehicles: DiscoveredGlbVehicle[];
   onSelectVehicle: (id: string) => void;
   onUpdateTune: (patch: Partial<VehicleTune>) => void;
   onResetTune: () => void;
@@ -40,6 +42,7 @@ export function GarageModal({
   selectedVehicleId,
   currentTune,
   credits,
+  glbVehicles,
   onSelectVehicle,
   onUpdateTune,
   onResetTune,
@@ -68,6 +71,53 @@ export function GarageModal({
         </div>
 
         <div className="flex-1 overflow-y-auto nv-scroll p-5 space-y-5">
+          {/* Auto-discovered GitHub GLB Vehicles (from public/models/vehicles/) */}
+          {glbVehicles.length > 0 && (
+            <div>
+              <div className="text-[11px] uppercase tracking-[0.16em] text-[var(--nv-gold)] font-semibold mb-2">
+                Repository Vehicles ({glbVehicles.length})
+              </div>
+              <div className="grid grid-cols-1 gap-1.5">
+                {glbVehicles.map((gv) => {
+                  const active = gv.id === selectedVehicleId;
+                  const trackOnly = !gv.roadAllowed || gv.rarity === 'track_only';
+                  const rarityLabel = trackOnly ? 'TRACK ONLY' : gv.rarity.toUpperCase();
+                  const rarityClass = trackOnly
+                    ? 'text-[#f2a65a]'
+                    : gv.rarity === 'exotic'
+                      ? 'text-[var(--nv-gold)]'
+                      : gv.rarity === 'rare'
+                        ? 'text-[#7fd4ff]'
+                        : 'text-[var(--nv-emerald)]';
+                  const soundLabel = gv.soundProfile.replace(/_/g, ' ').toUpperCase();
+                  return (
+                    <button
+                      key={gv.id}
+                      type="button"
+                      onClick={() => onSelectVehicle(gv.id)}
+                      className={`w-full px-3 py-2 rounded border text-left transition-colors cursor-pointer ${
+                        active
+                          ? 'border-[var(--nv-gold)] bg-[#1d322a] text-[var(--nv-cream)]'
+                          : 'border-[var(--nv-border)] bg-white/5 text-[#d6ded9] hover:border-white/40'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold truncate">{gv.displayName}</span>
+                        <span className={`text-[10px] font-mono-num uppercase shrink-0 ${rarityClass}`}>
+                          {rarityLabel}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[var(--nv-muted)] mt-0.5 truncate">
+                        {gv.category.toUpperCase()} · {soundLabel} · {gv.lengthM.toFixed(1)}m
+                        {gv.isPolice ? ' · SIREN' : ''}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Vehicle Selector */}
           <div>
             <div className="text-[11px] uppercase tracking-[0.16em] text-[var(--nv-gold)] font-semibold mb-2">Fleet</div>

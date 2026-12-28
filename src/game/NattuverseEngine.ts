@@ -22,6 +22,18 @@ import { createAtmosphericSkyDome, SkyDomeRig } from '../world/skyDome';
 import { buildArticulatedNpc, ArticulatedNpcRig } from '../world/npcMesh';
 import { buildPlayerVehicleRig, buildTrafficMesh, TrafficVehicleType, VehicleRig } from '../vehicles/vehicleRig';
 import {
+  AmbientGlbRig,
+  buildGlbVehicleRig,
+  buildAmbientGlbVehicleRig,
+  DiscoveredGlbVehicle,
+  GlbVehicleRig,
+} from '../vehicles/glbRig';
+import {
+  computeSafeHeadwaySpeed,
+  pickTrafficVehiclesByRarity,
+  TurnSignalMode,
+} from '../vehicles/vehicleRigMath';
+import {
   VehicleSpec,
   VehicleTune,
   createDefaultTune,
@@ -99,15 +111,22 @@ export interface EngineHudSnapshot {
   cameraMode: EngineCameraMode;
   onFootMode: boolean;
   muted: boolean;
+  headlightsOn: boolean;
+  turnSignal: TurnSignalMode;
+  braking: boolean;
+  reversing: boolean;
+  glbVehicles: DiscoveredGlbVehicle[];
   toast: string | null;
   routePoints: [number, number][];
 }
 
 interface TrafficAgent {
   mesh: THREE.Group;
+  glbRig?: AmbientGlbRig;
   poly: SampledRoadPolyline;
   distM: number;
   dir: 1 | -1;
+  cruiseSpeedMps: number;
   speedMps: number;
   laneOffsetM: number;
   radius: number;
@@ -115,6 +134,24 @@ interface TrafficAgent {
   z: number;
   vx: number;
   vz: number;
+  braking: boolean;
+  turnSignal: TurnSignalMode;
+  isPolice: boolean;
+}
+
+interface TrackRacerAgent {
+  glbRig: AmbientGlbRig;
+  meta: DiscoveredGlbVehicle;
+  distM: number;
+  cruiseSpeedMps: number;
+  speedMps: number;
+  laneOffsetM: number;
+  radius: number;
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  prevHeading: number;
 }
 
 interface LightingConfig {
@@ -353,6 +390,13 @@ export class NattuverseEngine {
   private vehicleSpec: VehicleSpec;
   private tunes: Record<string, VehicleTune> = {};
   private vehicleRig: VehicleRig;
+  private activeGlbRig: GlbVehicleRig | null = null;
+  private activeGlbMeta: DiscoveredGlbVehicle | null = null;
+  private glbVehicles: DiscoveredGlbVehicle[] = [];
+  private headlightsManual: boolean | null = null;
+  private turnSignal: TurnSignalMode = 'off';
+  private simElapsedSec = 0;
+  private prevBrakeInput = 0;
   private vehicleState: VehicleState;
   private input: VehicleInput = { throttle: 0, brake: 0, steer: 0, handbrake: 0 };
 
@@ -364,6 +408,9 @@ export class NattuverseEngine {
   private walkPhase = 0;
 
   private traffic: TrafficAgent[] = [];
+  private trackRacers: TrackRacerAgent[] = [];
+  private trackLoopPts: [number, number][] = [];
+  private trackLoopLengthM = 0;
   private rainPoints: THREE.Points;
   private rainPositions: Float32Array;
   private beaconGroup: THREE.Group;
@@ -509,7 +556,7 @@ export class NattuverseEngine {
     const spawnY = fictionalGroundHeightAt(DEFAULT_SPAWN.x, DEFAULT_SPAWN.z);
     this.vehicleState = createInitialVehicleState(
       DEFAULT_SPAWN.x,
-      spawnY + 0.08,
+      spawnY + 0.18,
       DEFAULT_SPAWN.z,
       DEFAULT_SPAWN.heading
     );
@@ -578,10 +625,294 @@ export class NattuverseEngine {
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
 
+    // Auto-discover any .glb vehicles placed in public/models/vehicles/ (zero-404)
+    this.discoverGlbVehicles();
+
     // Initial HUD snapshot & loop start
     this.emitHud();
     this.lastFrameMs = performance.now();
     this.scheduleNextTick();
+  }
+
+  private getEffectiveHeadlightsOn(): boolean {
+    if (this.headlightsManual !== null) return this.headlightsManual;
+    return this.timePreset === 'night' || this.timePreset === 'sunset' || this.weather === 'monsoon';
+  }
+
+  private cleanupActiveGlbRig(): void {
+    if (this.activeGlbRig) {
+      this.scene.remove(this.activeGlbRig.root);
+      this.activeGlbRig.dispose();
+      this.activeGlbRig = null;
+    }
+  }
+
+  private clearTrafficAndRacers(): void {
+    for (const a of this.traffic) {
+      this.scene.remove(a.mesh);
+      a.glbRig?.dispose();
+    }
+    this.traffic = [];
+    for (const r of this.trackRacers) {
+      this.scene.remove(r.glbRig.root);
+      r.glbRig.dispose();
+    }
+    this.trackRacers = [];
+  }
+
+  private async discoverGlbVehicles(): Promise<void> {
+    try {
+      const res = await fetch('/api/vehicles/models');
+      if (!res.ok) return;
+      const data = (await res.json()) as { models?: DiscoveredGlbVehicle[] };
+      if (!Array.isArray(data.models) || this.disposed) return;
+      this.glbVehicles = data.models;
+      this.emitHud();
+
+      if (this.glbVehicles.length > 0) {
+        const roadCount = this.isSoftwareGl ? 6 : 12;
+        void this.populateGlbRoadTraffic(roadCount);
+        void this.populateTrackRaceCars();
+      }
+    } catch {
+      // Static-only fallback: keep procedural traffic cleanly when server endpoint is absent
+    }
+  }
+
+  private async populateGlbRoadTraffic(targetCount: number): Promise<void> {
+    const polys = getSampledRoadPolylines().filter((p) => p.points.length >= 2 && p.lengthM > 140);
+    if (polys.length === 0) return;
+
+    const chosen = pickTrafficVehiclesByRarity(this.glbVehicles, targetCount, 2026);
+    if (chosen.length === 0) return;
+
+    // Build all rigs first so there's zero half-empty flash on roads
+    const built: TrafficAgent[] = [];
+    for (let i = 0; i < chosen.length; i++) {
+      if (this.disposed) {
+        for (const b of built) b.glbRig?.dispose();
+        return;
+      }
+      const meta = chosen[i];
+      try {
+        const rig = await buildAmbientGlbVehicleRig(meta, this.shadowTex);
+        if (this.disposed) {
+          rig.dispose();
+          for (const b of built) b.glbRig?.dispose();
+          return;
+        }
+        // Spread traffic gently across distinct roads around Perunila and regional arterials (no jams!)
+        const poolSize = i < Math.ceil(chosen.length * 0.55) ? Math.min(14, polys.length) : polys.length;
+        const poly = polys[(i * 2) % poolSize];
+        const dir: 1 | -1 = i % 2 === 0 ? 1 : -1;
+        const usableLen = Math.max(40, poly.lengthM - 32);
+        const distM = 16 + ((i * 97 + 29) % Math.floor(usableLen));
+        const laneOffsetM = Math.max(2.2, poly.edge.widthM * 0.25);
+        const cruiseSpeedMps =
+          meta.category === 'bus' || meta.category === 'truck'
+            ? 8.2
+            : meta.category === 'auto'
+              ? 7.0
+              : meta.category === 'bike'
+                ? 10.6
+                : meta.isPolice
+                  ? 12.2
+                  : 11.2;
+        const pt = samplePolylineAt(poly, distM);
+        const nx = -pt.tz;
+        const nz = pt.tx;
+        const sx = pt.x + nx * dir * laneOffsetM;
+        const sz = pt.z + nz * dir * laneOffsetM;
+        const gy = fictionalGroundHeightAt(sx, sz);
+        const fx = pt.tx * dir;
+        const fz = pt.tz * dir;
+        const heading = Math.atan2(-fx, -fz);
+
+        rig.update({
+          x: sx,
+          y: gy + (poly.edge.isBridge ? 0.34 : 0.16),
+          z: sz,
+          heading,
+          speedMps: cruiseSpeedMps,
+          steerAngle: 0,
+          braking: false,
+          headlightsOn: this.getAmbientHeadlightsOn(),
+          turnSignal: 'off',
+          elapsedSec: this.simElapsedSec,
+          dt: 0,
+        });
+
+        built.push({
+          mesh: rig.root,
+          glbRig: rig,
+          poly,
+          distM,
+          dir,
+          cruiseSpeedMps,
+          speedMps: cruiseSpeedMps,
+          laneOffsetM,
+          radius: rig.radiusM,
+          x: sx,
+          z: sz,
+          vx: fx * cruiseSpeedMps,
+          vz: fz * cruiseSpeedMps,
+          braking: false,
+          turnSignal: 'off',
+          isPolice: meta.isPolice,
+        });
+      } catch {
+        // Skip any single unreadable GLB cleanly
+      }
+    }
+
+    if (built.length > 0 && !this.disposed) {
+      // Remove legacy procedural traffic boxes and add real GLB traffic
+      for (const old of this.traffic) {
+        this.scene.remove(old.mesh);
+        old.glbRig?.dispose();
+      }
+      this.traffic = built;
+      for (const a of this.traffic) {
+        this.scene.add(a.mesh);
+      }
+    }
+  }
+
+  private buildTrackLoop(): void {
+    const track = NATTUVERSE_RACES[0];
+    if (!track || track.checkpoints.length < 3) return;
+    const pts: [number, number][] = track.checkpoints.map((cp) => [cp.x, cp.z]);
+    pts.push([track.checkpoints[0].x, track.checkpoints[0].z]);
+    let total = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      total += Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+    }
+    this.trackLoopPts = pts;
+    this.trackLoopLengthM = total;
+  }
+
+  private sampleTrackLoopAt(distM: number): { x: number; z: number; tx: number; tz: number } {
+    const pts = this.trackLoopPts;
+    if (pts.length < 2 || this.trackLoopLengthM <= 1) return { x: -340, z: -20, tx: 0, tz: -1 };
+    let rem = ((distM % this.trackLoopLengthM) + this.trackLoopLengthM) % this.trackLoopLengthM;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, az] = pts[i];
+      const [bx, bz] = pts[i + 1];
+      const seg = Math.hypot(bx - ax, bz - az);
+      if (rem <= seg || i === pts.length - 2) {
+        const t = seg > 1e-4 ? Math.max(0, Math.min(1, rem / seg)) : 0;
+        const dx = bx - ax;
+        const dz = bz - az;
+        const len = Math.hypot(dx, dz) || 1;
+        return { x: ax + dx * t, z: az + dz * t, tx: dx / len, tz: dz / len };
+      }
+      rem -= seg;
+    }
+    return { x: pts[0][0], z: pts[0][1], tx: 0, tz: -1 };
+  }
+
+  private async populateTrackRaceCars(): Promise<void> {
+    this.buildTrackLoop();
+    if (this.trackLoopLengthM <= 1) return;
+    const trackCars = this.glbVehicles.filter((m) => !m.roadAllowed || m.rarity === 'track_only');
+    if (trackCars.length === 0) return;
+
+    const built: TrackRacerAgent[] = [];
+    for (let i = 0; i < trackCars.length; i++) {
+      if (this.disposed) {
+        for (const r of built) r.glbRig.dispose();
+        return;
+      }
+      const meta = trackCars[i];
+      try {
+        const rig = await buildAmbientGlbVehicleRig(meta, this.shadowTex);
+        if (this.disposed) {
+          rig.dispose();
+          for (const r of built) r.glbRig.dispose();
+          return;
+        }
+        const distM = (i / trackCars.length) * this.trackLoopLengthM;
+        const laneOffsetM = (i - (trackCars.length - 1) * 0.5) * 2.8;
+        const cruiseSpeedMps = /formula|f1/i.test(meta.fileName) ? 31 : 26;
+        const pt = this.sampleTrackLoopAt(distM);
+        const nx = -pt.tz;
+        const nz = pt.tx;
+        const sx = pt.x + nx * laneOffsetM;
+        const sz = pt.z + nz * laneOffsetM;
+        const gy = fictionalGroundHeightAt(sx, sz);
+        const heading = Math.atan2(-pt.tx, -pt.tz);
+        rig.update({
+          x: sx,
+          y: gy + 0.16,
+          z: sz,
+          heading,
+          speedMps: cruiseSpeedMps,
+          steerAngle: 0,
+          braking: false,
+          headlightsOn: this.getAmbientHeadlightsOn(),
+          turnSignal: 'off',
+          elapsedSec: this.simElapsedSec,
+          dt: 0,
+        });
+        built.push({
+          glbRig: rig,
+          meta,
+          distM,
+          cruiseSpeedMps,
+          speedMps: cruiseSpeedMps,
+          laneOffsetM,
+          radius: rig.radiusM,
+          x: sx,
+          z: sz,
+          vx: pt.tx * cruiseSpeedMps,
+          vz: pt.tz * cruiseSpeedMps,
+          prevHeading: heading,
+        });
+      } catch {
+        // Ignore single load failure
+      }
+    }
+
+    if (built.length > 0 && !this.disposed) {
+      for (const old of this.trackRacers) {
+        this.scene.remove(old.glbRig.root);
+        old.glbRig.dispose();
+      }
+      this.trackRacers = built;
+      for (const r of this.trackRacers) {
+        this.scene.add(r.glbRig.root);
+      }
+    }
+  }
+
+  private getAmbientHeadlightsOn(): boolean {
+    return (
+      this.timePreset === 'night' ||
+      this.timePreset === 'sunset' ||
+      this.weather === 'monsoon' ||
+      this.weather === 'drizzle'
+    );
+  }
+
+  toggleHeadlights(): void {
+    const next = !this.getEffectiveHeadlightsOn();
+    this.headlightsManual = next;
+    this.showToast(next ? 'Headlights ON' : 'Headlights OFF', 1.4);
+    this.emitHud();
+  }
+
+  toggleTurnSignal(mode: 'left' | 'right' | 'hazard'): void {
+    this.turnSignal = this.turnSignal === mode ? 'off' : mode;
+    const label =
+      this.turnSignal === 'left'
+        ? 'Left indicator ON'
+        : this.turnSignal === 'right'
+        ? 'Right indicator ON'
+        : this.turnSignal === 'hazard'
+        ? 'Hazard lights ON'
+        : 'Indicators OFF';
+    this.showToast(label, 1.3);
+    this.emitHud();
   }
 
   private getCurrentTune(): VehicleTune {
@@ -637,6 +968,7 @@ export class NattuverseEngine {
         poly,
         distM,
         dir,
+        cruiseSpeedMps: speedMps,
         speedMps,
         laneOffsetM,
         radius: t === 'bus' || t === 'truck' ? 2.6 : 1.7,
@@ -644,6 +976,9 @@ export class NattuverseEngine {
         z: sz,
         vx: fx * speedMps,
         vz: fz * speedMps,
+        braking: false,
+        turnSignal: 'off',
+        isPolice: false,
       });
     }
   }
@@ -651,23 +986,53 @@ export class NattuverseEngine {
   private updateTraffic(dt: number): void {
     const px = this.vehicleState.x;
     const pz = this.vehicleState.z;
+    const lightsOn = this.getAmbientHeadlightsOn();
+
     for (let i = 0; i < this.traffic.length; i++) {
       const a = this.traffic[i];
-      // Anti-overlap yield if player or another agent is directly ahead
-      let factor = 1;
-      const dPlayer = Math.hypot(px - a.x, pz - a.z);
-      if (dPlayer < 13) factor = 0.25;
-      if (dPlayer < 7.5) factor = 0;
+      const curPt = samplePolylineAt(a.poly, a.distM);
+      const fwdX = curPt.tx * a.dir;
+      const fwdZ = curPt.tz * a.dir;
+
+      let targetSpeed = a.cruiseSpeedMps;
+      let braking = false;
+
+      // Only yield to player when player is genuinely AHEAD in the agent's forward cone
+      const toPx = px - a.x;
+      const toPz = pz - a.z;
+      const dPlayer = Math.hypot(toPx, toPz);
+      const aheadDot = dPlayer > 0.01 ? (toPx * fwdX + toPz * fwdZ) / dPlayer : 0;
+      if (aheadDot > 0.45 && dPlayer < 24) {
+        const hw = computeSafeHeadwaySpeed(a.cruiseSpeedMps, dPlayer, 9.5, Math.max(0, this.vehicleState.speedKmh / 3.6));
+        targetSpeed = Math.min(targetSpeed, hw.targetSpeedMps);
+        braking = braking || hw.braking;
+      }
+
+      // Smooth headway spacing behind nearest same-lane vehicle (prevents jams & overlaps!)
       for (let j = 0; j < this.traffic.length; j++) {
         if (i === j) continue;
         const b = this.traffic[j];
         if (a.poly === b.poly && a.dir === b.dir) {
           const gap = (b.distM - a.distM) * a.dir;
-          if (gap > 0 && gap < 14) factor = Math.min(factor, 0.2);
+          if (gap > 0 && gap < 44) {
+            const hw = computeSafeHeadwaySpeed(a.cruiseSpeedMps, gap, Math.max(12, a.radius + b.radius + 7), b.speedMps);
+            if (hw.targetSpeedMps < targetSpeed) {
+              targetSpeed = hw.targetSpeedMps;
+              braking = braking || hw.braking;
+            }
+          }
         }
       }
 
-      a.distM += a.dir * a.speedMps * factor * dt;
+      const rate = targetSpeed < a.speedMps ? 9.5 : 4.2;
+      a.speedMps += Math.max(-rate * dt, Math.min(rate * dt, targetSpeed - a.speedMps));
+      a.braking = braking || targetSpeed < a.speedMps - 0.8;
+
+      // Subtle amber turn signal near road segment turnaround points
+      const nearEnd = a.distM > a.poly.lengthM - 28 || a.distM < 28;
+      a.turnSignal = nearEnd ? (a.dir > 0 ? 'right' : 'left') : 'off';
+
+      a.distM += a.dir * a.speedMps * dt;
       if (a.distM >= a.poly.lengthM - 6) {
         a.distM = a.poly.lengthM - 6;
         a.dir = -1;
@@ -683,17 +1048,77 @@ export class NattuverseEngine {
       a.x = pt.x + nx * a.dir * a.laneOffsetM;
       a.z = pt.z + nz * a.dir * a.laneOffsetM;
       const gy = fictionalGroundHeightAt(a.x, a.z);
-      a.mesh.position.set(a.x, gy + 0.12, a.z);
       const fx = pt.tx * a.dir;
       const fz = pt.tz * a.dir;
-      a.vx = fx * a.speedMps * factor;
-      a.vz = fz * a.speedMps * factor;
-      a.mesh.rotation.y = Math.atan2(-fx, -fz);
+      const heading = Math.atan2(-fx, -fz);
+      a.vx = fx * a.speedMps;
+      a.vz = fz * a.speedMps;
 
-      const wheels = a.mesh.userData.wheels as THREE.Object3D[] | undefined;
-      if (wheels && factor > 0) {
-        const spin = a.speedMps * factor * dt * 2.4;
-        for (let k = 0; k < wheels.length; k++) wheels[k].rotation.x -= spin;
+      if (a.glbRig) {
+        a.glbRig.update({
+          x: a.x,
+          y: gy + (a.poly.edge.isBridge ? 0.34 : 0.16),
+          z: a.z,
+          heading,
+          speedMps: a.speedMps,
+          steerAngle: nearEnd ? (a.dir > 0 ? -0.18 : 0.18) : 0,
+          braking: a.braking,
+          headlightsOn: lightsOn,
+          turnSignal: a.turnSignal,
+          elapsedSec: this.simElapsedSec,
+          dt,
+        });
+      } else {
+        a.mesh.position.set(a.x, gy + 0.16, a.z);
+        a.mesh.rotation.y = heading;
+        const wheels = a.mesh.userData.wheels as THREE.Object3D[] | undefined;
+        if (wheels && a.speedMps > 0.05) {
+          const spin = a.speedMps * dt * 2.4;
+          for (let k = 0; k < wheels.length; k++) wheels[k].rotation.x -= spin;
+        }
+      }
+    }
+
+    // Track-only formula/GT/hypercars running fast laps around Perunila Grand Ring Circuit
+    if (this.trackLoopLengthM > 1 && this.trackRacers.length > 0) {
+      for (const r of this.trackRacers) {
+        const ptNow = this.sampleTrackLoopAt(r.distM);
+        const ptAhead = this.sampleTrackLoopAt(r.distM + 26);
+        const turnDot = Math.max(-1, Math.min(1, ptNow.tx * ptAhead.tx + ptNow.tz * ptAhead.tz));
+        const cornering = turnDot < 0.92;
+        const target = cornering ? r.cruiseSpeedMps * 0.62 : r.cruiseSpeedMps;
+        const rate = target < r.speedMps ? 14 : 9;
+        r.speedMps += Math.max(-rate * dt, Math.min(rate * dt, target - r.speedMps));
+        r.distM = (r.distM + r.speedMps * dt) % this.trackLoopLengthM;
+
+        const pt = this.sampleTrackLoopAt(r.distM);
+        const nx = -pt.tz;
+        const nz = pt.tx;
+        r.x = pt.x + nx * r.laneOffsetM;
+        r.z = pt.z + nz * r.laneOffsetM;
+        const gy = fictionalGroundHeightAt(r.x, r.z);
+        const heading = Math.atan2(-pt.tx, -pt.tz);
+        let dHeading = heading - r.prevHeading;
+        while (dHeading > Math.PI) dHeading -= Math.PI * 2;
+        while (dHeading < -Math.PI) dHeading += Math.PI * 2;
+        r.prevHeading = heading;
+        const steerAngle = Math.max(-0.32, Math.min(0.32, dHeading * 3.5));
+
+        r.vx = pt.tx * r.speedMps;
+        r.vz = pt.tz * r.speedMps;
+        r.glbRig.update({
+          x: r.x,
+          y: gy + 0.16,
+          z: r.z,
+          heading,
+          speedMps: r.speedMps,
+          steerAngle,
+          braking: cornering && target < r.speedMps - 0.5,
+          headlightsOn: lightsOn,
+          turnSignal: 'off',
+          elapsedSec: this.simElapsedSec,
+          dt,
+        });
       }
     }
   }
@@ -741,9 +1166,10 @@ export class NattuverseEngine {
     const fwdX = -Math.sin(heading);
     const fwdZ = -Math.cos(heading);
     const hw = wheelbase * 0.5;
-    const hC = fictionalGroundHeightAt(x, z);
-    const hF = fictionalGroundHeightAt(x + fwdX * hw, z + fwdZ * hw);
-    const hR = fictionalGroundHeightAt(x - fwdX * hw, z - fwdZ * hw);
+    const roadLift = (sx: number, sz: number) => (fictionalSurfaceAt(sx, sz) === 'asphalt' ? 0.16 : 0);
+    const hC = fictionalGroundHeightAt(x, z) + roadLift(x, z);
+    const hF = fictionalGroundHeightAt(x + fwdX * hw, z + fwdZ * hw) + roadLift(x + fwdX * hw, z + fwdZ * hw);
+    const hR = fictionalGroundHeightAt(x - fwdX * hw, z - fwdZ * hw) + roadLift(x - fwdX * hw, z - fwdZ * hw);
     return {
       height: hC,
       heightFront: hF,
@@ -800,15 +1226,25 @@ export class NattuverseEngine {
       }
     }
 
-    // 2. Solid building / tree / traffic collisions
-    const vehObs: CircleObstacle[] = this.traffic.map((t) => ({
-      x: t.x,
-      z: t.z,
-      r: t.radius,
-      vx: t.vx,
-      vz: t.vz,
-      kind: 'vehicle',
-    }));
+    // 2. Solid building / tree / traffic + track race car collisions
+    const vehObs: CircleObstacle[] = [
+      ...this.traffic.map((t) => ({
+        x: t.x,
+        z: t.z,
+        r: t.radius,
+        vx: t.vx,
+        vz: t.vz,
+        kind: 'vehicle' as const,
+      })),
+      ...this.trackRacers.map((r) => ({
+        x: r.x,
+        z: r.z,
+        r: r.radius,
+        vx: r.vx,
+        vz: r.vz,
+        kind: 'vehicle' as const,
+      })),
+    ];
     const vehR = Math.max(0.95, this.vehicleSpec.widthM * 0.52);
     const res = resolveVehicleCollisions(
       nextX,
@@ -985,9 +1421,16 @@ export class NattuverseEngine {
           this.checkBarriers,
           null
         );
-        const headlightsOn =
-          this.timePreset === 'night' || this.timePreset === 'sunset' || this.weather === 'monsoon';
-        this.vehicleRig.updateFromState(this.vehicleState, this.input.brake > 0.1, headlightsOn);
+        this.simElapsedSec += dt;
+        const braking = this.input.brake > 0.1 || this.input.handbrake > 0.1;
+        const reversing = this.vehicleState.gear < 0;
+        const headlightsOn = this.getEffectiveHeadlightsOn();
+        this.vehicleRig.updateFromState(this.vehicleState, braking, headlightsOn, {
+          reversing,
+          turnSignal: this.turnSignal,
+          elapsedSec: this.simElapsedSec,
+          characterId: this.activeCharacterId,
+        });
       }
 
       const curX = this.onFootMode ? this.walkX : this.vehicleState.x;
@@ -1047,23 +1490,40 @@ export class NattuverseEngine {
         }
       }
 
-      // Update Web Audio engine + rain bed
+      // Update Web Audio engine + diesel air brakes + rain bed
       const rainAmt = this.weather === 'monsoon' ? 1 : this.weather === 'drizzle' ? 0.45 : 0;
-      const prof =
-        this.vehicleSpec.vehicleClass === 'ev'
+      const activeSound = this.activeGlbMeta
+        ? this.activeGlbMeta.soundProfile
+        : this.vehicleSpec.vehicleClass === 'ev'
           ? 'ev_quiet'
           : this.vehicleSpec.vehicleClass === 'auto'
             ? 'auto_3w'
             : this.vehicleSpec.vehicleClass === 'suv'
               ? 'diesel_suv'
-              : 'petrol_car';
+              : 'commuter_i4';
+      const isEv =
+        activeSound === 'ev_quiet' ||
+        activeSound === 'ev_hyper' ||
+        this.vehicleSpec.vehicleClass === 'ev';
+      const brakeNow = this.input.brake > 0.4 || this.input.handbrake > 0.4 ? 1 : 0;
+      if (
+        brakeNow &&
+        !this.prevBrakeInput &&
+        !this.onFootMode &&
+        this.vehicleState.speedKmh > 12 &&
+        (activeSound === 'diesel_bus' || activeSound === 'diesel_truck')
+      ) {
+        this.audio.playAirBrakeHiss();
+      }
+      this.prevBrakeInput = brakeNow;
+      this.audio.setSoundProfile(activeSound);
       this.audio.update(
         this.vehicleState.rpm,
         this.vehicleState.speedKmh,
-        this.vehicleSpec.vehicleClass === 'ev',
+        isEv,
         rainAmt,
         !this.onFootMode,
-        prof
+        activeSound
       );
     } else {
       this.audio.update(900, 0, false, this.weather === 'monsoon' ? 0.5 : 0, false);
@@ -1256,6 +1716,11 @@ export class NattuverseEngine {
       cameraMode: this.cameraMode,
       onFootMode: this.onFootMode,
       muted: this.muted,
+      headlightsOn: this.getEffectiveHeadlightsOn(),
+      turnSignal: this.turnSignal,
+      braking: this.input.brake > 0.1 || this.input.handbrake > 0.1,
+      reversing: !this.onFootMode && this.vehicleState.gear < 0,
+      glbVehicles: this.glbVehicles,
       toast: this.toast,
       routePoints: this.routePoints,
     });
@@ -1305,6 +1770,11 @@ export class NattuverseEngine {
 
   playHorn(): void {
     this.audio.playHorn();
+    if (this.activeGlbMeta?.isPolice) {
+      const next = !this.audio.isSirenActive();
+      this.audio.setSirenActive(next);
+      this.showToast(next ? 'Police siren ON' : 'Police siren OFF', 1.4);
+    }
   }
 
   setViewMode(mode: 'title' | 'playing' | 'paused' | 'garage'): void {
@@ -1406,12 +1876,85 @@ export class NattuverseEngine {
   }
 
   setVehicle(vehicleId: string): void {
+    const glbMeta = this.glbVehicles.find((m) => m.id === vehicleId);
+    if (glbMeta) {
+      const baseSpec = getVehicleSpec('kaveri-rs');
+      const spec: VehicleSpec = {
+        ...baseSpec,
+        id: glbMeta.id,
+        displayName: glbMeta.displayName,
+        lengthM: glbMeta.lengthM,
+        wheelRadiusM: glbMeta.wheelRadiusM,
+        massKg: glbMeta.massKg,
+        maxSpeedKmh: glbMeta.maxSpeedKmh,
+        engineForceN: glbMeta.engineForceN,
+        brakeForceN: glbMeta.brakeForceN,
+      };
+      if (!this.tunes[spec.id]) this.tunes[spec.id] = createDefaultTune(spec);
+      this.vehicleSpec = spec;
+      this.activeGlbMeta = glbMeta;
+      this.audio.setSoundProfile(glbMeta.soundProfile);
+      this.audio.setSirenActive(false);
+      this.showToast(`Loading ${glbMeta.displayName}...`, 2.0);
+      buildGlbVehicleRig(
+        glbMeta,
+        spec,
+        this.tunes[spec.id],
+        this.shadowTex,
+        this.activeCharacterId
+      )
+        .then((rig) => {
+          if (this.disposed || this.vehicleSpec.id !== spec.id) {
+            rig.dispose();
+            return;
+          }
+          this.scene.remove(this.vehicleRig.root);
+          this.cleanupActiveGlbRig();
+          this.activeGlbRig = rig;
+          this.vehicleRig = rig;
+          this.vehicleRig.updateFromState(
+            this.vehicleState,
+            false,
+            this.getEffectiveHeadlightsOn(),
+            {
+              reversing: this.vehicleState.gear < 0,
+              turnSignal: this.turnSignal,
+              elapsedSec: this.simElapsedSec,
+            }
+          );
+          this.scene.add(rig.root);
+          this.audio.previewSound(glbMeta.soundProfile);
+          const wheelLabel = rig.supplementalWheels
+            ? `${rig.wheelCount} rolling wheels`
+            : `${rig.wheelCount} native wheels`;
+          this.showToast(
+            `${glbMeta.displayName} ready · ${wheelLabel} · ${glbMeta.soundProfile.replace('_', ' ').toUpperCase()}`
+          );
+          this.emitHud();
+        })
+        .catch((err) => {
+          if (this.disposed) return;
+          this.showToast(
+            `Could not load ${glbMeta.fileName}: ${err instanceof Error ? err.message : 'invalid GLB'}`
+          );
+        });
+      this.emitHud();
+      return;
+    }
+
     const spec = getVehicleSpec(vehicleId);
     if (!this.tunes[spec.id]) this.tunes[spec.id] = createDefaultTune(spec);
     this.vehicleSpec = spec;
+    this.activeGlbMeta = null;
+    this.audio.setSirenActive(false);
     this.scene.remove(this.vehicleRig.root);
+    this.cleanupActiveGlbRig();
     this.vehicleRig = buildPlayerVehicleRig(spec, this.tunes[spec.id], this.shadowTex, this.plateTex);
-    this.vehicleRig.updateFromState(this.vehicleState, false, this.timePreset === 'night');
+    this.vehicleRig.updateFromState(this.vehicleState, false, this.getEffectiveHeadlightsOn(), {
+      reversing: this.vehicleState.gear < 0,
+      turnSignal: this.turnSignal,
+      elapsedSec: this.simElapsedSec,
+    });
     this.scene.add(this.vehicleRig.root);
     this.onPersistState?.();
     this.emitHud();
@@ -1579,6 +2122,8 @@ export class NattuverseEngine {
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
     this.audio.dispose();
+    this.clearTrafficAndRacers();
+    this.cleanupActiveGlbRig();
     this.world.dispose();
     this.tex.dispose();
     this.shadowTex.dispose();

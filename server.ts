@@ -1,8 +1,14 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import {
+  classifyVehicleFilename,
+  formatVehicleDisplayName,
+  isGlbFilename,
+} from './src/vehicles/vehicleRigMath.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -32,6 +38,119 @@ async function startServer() {
     const configured = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
     res.json({ configured });
   });
+
+  // Auto-discovers all .glb vehicle models placed in public/models/vehicles/ (cars, buses, trucks, autos, bikes, emergency, etc.)
+  app.get('/api/vehicles/models', (_req, res) => {
+    const dir = path.resolve(__dirname, 'public', 'models', 'vehicles');
+    if (!fs.existsSync(dir)) {
+      res.json({ models: [] });
+      return;
+    }
+
+    let overrides: Record<
+      string,
+      {
+        displayName?: string;
+        yawOffsetDeg?: number;
+        lengthM?: number;
+        category?: string;
+        rarity?: string;
+        roadAllowed?: boolean;
+        soundProfile?: string;
+        isPolice?: boolean;
+      }
+    > = {};
+    const manifestPath = path.join(dir, 'manifest.json');
+    if (fs.existsSync(manifestPath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+          overrides?: Record<
+            string,
+            {
+              displayName?: string;
+              yawOffsetDeg?: number;
+              lengthM?: number;
+              category?: string;
+              rarity?: string;
+              roadAllowed?: boolean;
+              soundProfile?: string;
+              isPolice?: boolean;
+            }
+          >;
+        };
+        if (parsed && typeof parsed.overrides === 'object' && parsed.overrides) {
+          overrides = parsed.overrides;
+        }
+      } catch {
+        // Ignore malformed manifest.json so models still discover cleanly
+      }
+    }
+
+    try {
+      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      const models = entries
+        .filter((e) => e.isFile() && isGlbFilename(e.name))
+        .map((e) => {
+          const full = path.join(dir, e.name);
+          const stat = fs.statSync(full);
+          const base = classifyVehicleFilename(e.name);
+          const ov = overrides[e.name] ?? {};
+          const slug = e.name
+            .replace(/\.glb$/i, '')
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '');
+          const rarity =
+            typeof ov.rarity === 'string' && ov.rarity.trim() ? ov.rarity.trim() : base.rarity;
+          const roadAllowed =
+            typeof ov.roadAllowed === 'boolean'
+              ? ov.roadAllowed
+              : rarity === 'track_only'
+                ? false
+                : base.roadAllowed;
+          return {
+            id: `glb-${slug || 'vehicle'}`,
+            fileName: e.name,
+            url: `/models/vehicles/${encodeURIComponent(e.name)}`,
+            displayName:
+              typeof ov.displayName === 'string' && ov.displayName.trim()
+                ? ov.displayName.trim()
+                : formatVehicleDisplayName(e.name),
+            category: typeof ov.category === 'string' && ov.category.trim() ? ov.category.trim() : base.category,
+            lengthM: Number.isFinite(ov.lengthM) && Number(ov.lengthM) > 1 ? Number(ov.lengthM) : base.lengthM,
+            yawOffsetDeg: Number.isFinite(ov.yawOffsetDeg) ? Number(ov.yawOffsetDeg) : 180,
+            rarity,
+            roadAllowed,
+            soundProfile:
+              typeof ov.soundProfile === 'string' && ov.soundProfile.trim()
+                ? ov.soundProfile.trim()
+                : base.soundProfile,
+            isPolice: typeof ov.isPolice === 'boolean' ? ov.isPolice : base.isPolice,
+            wheelRadiusM: base.wheelRadiusM,
+            massKg: base.massKg,
+            maxSpeedKmh: base.maxSpeedKmh,
+            engineForceN: base.engineForceN,
+            brakeForceN: base.brakeForceN,
+            byteSize: stat.size,
+          };
+        });
+      res.json({ models });
+    } catch {
+      res.json({ models: [] });
+    }
+  });
+
+  // Always serve public/models/vehicles directly (even with Vite file watching disabled)
+  app.use(
+    '/models/vehicles',
+    express.static(path.resolve(__dirname, 'public', 'models', 'vehicles'), {
+      setHeaders: (res, filePath) => {
+        if (filePath.toLowerCase().endsWith('.glb')) {
+          res.setHeader('Content-Type', 'model/gltf-binary');
+        }
+      },
+    })
+  );
 
   app.post('/api/ai/director', async (req, res) => {
     const ai = getGeminiClient();

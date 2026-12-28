@@ -8,8 +8,24 @@ public/models/vehicles/
 
 This folder is for **all vehicle types** — cars, buses, trucks/lorries, autorickshaws, motorcycles, scooters, vans, ambulances, police vehicles, fire engines, tractors, and any other vehicles.
 
-## Recommended Tips
-- Use lowercase filenames with hyphens (for example: `city-bus.glb`, `tourist-bus.glb`, `hatchback.glb`, `autorickshaw.glb`, `lorry-cargo.glb`, `ambulance.glb`).
-- Prefer **standard uncompressed `.glb`** files with embedded textures so Vite/browsers load them cleanly with zero external texture paths.
-- Keep each model from free/open-source licenses (CC0 / CC-BY) and include attribution if required.
-- Files dropped in `public/models/vehicles/<name>.glb` are served directly at `/models/vehicles/<name>.glb`.
+## How Auto-Rigging & Illumination Works
+Once `.glb` files are present in this folder, the game automatically discovers them via `/api/vehicles/models` and lists them in the **Tuning Garage** (`G`) — no manual code changes needed:
+- **Orientation**: Auto-rotates sideways (`±X`) models forward (`-Z`), scales uniformly to real-world vehicle length, and grounds wheels flush at `y = 0`.
+- **Rolling & Steering Wheels**: Auto-detects wheel/tyre/rim nodes (skipping spare/steering wheels), pivots each around its true axle center, steers front wheels, and rolls all wheels matched to ground speed.
+- **Lights & Signals**: Powers matching GLB lens materials (`headlight`, `brake`, `tail`, `reverse`, `indicator_left`, `indicator_right`, `lightbar`, `siren`) **and** mounts fitted bumper LEDs for headlights (`L`), brake lights (`S`/`Space`), reverse lights (automatic in `R`), left/right/hazard indicators (`Q`/`E`/`Z`), and emergency roof strobes.
+
+## Optional Orientation Overrides (`manifest.json`)
+If a vehicle faces backwards (`+Z`) or needs a custom length/label, add an entry under `"overrides"` in `public/models/vehicles/manifest.json`:
+
+```json
+{
+  "overrides": {
+    "tourist-bus.glb": {
+      "displayName": "Malabar Tourist Bus",
+      "category": "bus",
+      "yawOffsetDeg": 180,
+      "lengthM": 11.0
+    }
+  }
+}
+```

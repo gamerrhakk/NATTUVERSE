@@ -4,12 +4,16 @@ import { getSampledRoadPolylines, REGION_BORDER_POLYGON } from '../world/fiction
 import { NATTUVERSE_CHARACTERS } from '../systems/characterSystem';
 import {
   Camera,
+  ChevronLeft,
+  ChevronRight,
   Flag,
   Footprints,
+  Lightbulb,
   Map as MapIcon,
   Pause,
   RotateCcw,
   Settings,
+  TriangleAlert,
   Wrench,
 } from 'lucide-react';
 
@@ -21,6 +25,8 @@ interface GameHUDProps {
   onCycleCamera: () => void;
   onToggleWalk: () => void;
   onResetVehicle: () => void;
+  onToggleHeadlights: () => void;
+  onToggleSignal: (mode: 'left' | 'right' | 'hazard') => void;
   onOpenSettings: () => void;
   onPause: () => void;
   onSwitchCharacter: (id: EngineHudSnapshot['activeCharacterId']) => void;
@@ -37,6 +43,8 @@ export function GameHUD({
   onCycleCamera,
   onToggleWalk,
   onResetVehicle,
+  onToggleHeadlights,
+  onToggleSignal,
   onOpenSettings,
   onPause,
   onSwitchCharacter,
@@ -189,8 +197,64 @@ export function GameHUD({
         </div>
       </div>
 
-      {/* Bottom-Right: Hero Speedometer + Gear + Surface */}
-      <div className="fixed bottom-3.5 right-3.5 flex items-baseline gap-2.5">
+      {/* Bottom-Right: Live Vehicle Lights / Signals + Hero Speedometer */}
+      <div className="fixed bottom-3.5 right-3.5 flex flex-col items-end gap-1.5">
+        {!hud.onFootMode && (
+          <div className="pointer-events-auto flex items-center gap-1">
+            <button
+              type="button"
+              title="Left indicator [Q]"
+              aria-label="Left indicator"
+              onClick={() => onToggleSignal('left')}
+              className={`w-7 h-7 rounded border flex items-center justify-center cursor-pointer ${
+                hud.turnSignal === 'left' || hud.turnSignal === 'hazard'
+                  ? 'border-[#f59e0b] bg-[#3b2608] text-[#fbbf24]'
+                  : 'border-[var(--nv-border)] bg-[#0f1c17]/88 text-[var(--nv-muted)] hover:text-white'
+              }`}
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              title="Headlights [L]"
+              aria-label="Toggle headlights"
+              onClick={onToggleHeadlights}
+              className={`w-7 h-7 rounded border flex items-center justify-center cursor-pointer ${
+                hud.headlightsOn
+                  ? 'border-[#e6b85c] bg-[#2e2612] text-[#fde68a]'
+                  : 'border-[var(--nv-border)] bg-[#0f1c17]/88 text-[var(--nv-muted)] hover:text-white'
+              }`}
+            >
+              <Lightbulb className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              title="Hazard lights [Z]"
+              aria-label="Toggle hazard lights"
+              onClick={() => onToggleSignal('hazard')}
+              className={`w-7 h-7 rounded border flex items-center justify-center cursor-pointer ${
+                hud.turnSignal === 'hazard'
+                  ? 'border-[#ef4444] bg-[#3b1212] text-[#fca5a5]'
+                  : 'border-[var(--nv-border)] bg-[#0f1c17]/88 text-[var(--nv-muted)] hover:text-white'
+              }`}
+            >
+              <TriangleAlert className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              title="Right indicator [E]"
+              aria-label="Right indicator"
+              onClick={() => onToggleSignal('right')}
+              className={`w-7 h-7 rounded border flex items-center justify-center cursor-pointer ${
+                hud.turnSignal === 'right' || hud.turnSignal === 'hazard'
+                  ? 'border-[#f59e0b] bg-[#3b2608] text-[#fbbf24]'
+                  : 'border-[var(--nv-border)] bg-[#0f1c17]/88 text-[var(--nv-muted)] hover:text-white'
+              }`}
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
         <div className="text-right">
           <div className="flex items-baseline justify-end gap-1.5">
             <span className="font-mono-num text-4xl sm:text-5xl font-bold text-[var(--nv-cream)] hud-stroke leading-none">
@@ -202,6 +266,8 @@ export function GameHUD({
           </div>
           <div className="text-[11px] uppercase tracking-[0.14em] text-[#d0dad4] hud-stroke mt-0.5">
             Gear {gearLabel} · {hud.surface}
+            {hud.braking ? ' · BRK' : ''}
+            {hud.reversing ? ' · REV' : ''}
           </div>
         </div>
       </div>

@@ -237,6 +237,22 @@ export function App() {
         engineRef.current?.playHorn();
         return;
       }
+      if (e.code === 'KeyL' && screenRef.current === 'playing' && modalRef.current === 'none') {
+        engineRef.current?.toggleHeadlights();
+        return;
+      }
+      if (e.code === 'KeyQ' && screenRef.current === 'playing' && modalRef.current === 'none') {
+        engineRef.current?.toggleTurnSignal('left');
+        return;
+      }
+      if (e.code === 'KeyE' && screenRef.current === 'playing' && modalRef.current === 'none') {
+        engineRef.current?.toggleTurnSignal('right');
+        return;
+      }
+      if (e.code === 'KeyZ' && screenRef.current === 'playing' && modalRef.current === 'none') {
+        engineRef.current?.toggleTurnSignal('hazard');
+        return;
+      }
 
       keysRef.current.add(e.code);
       syncKeysToEngine();
@@ -321,6 +337,8 @@ export function App() {
             onCycleCamera={() => engineRef.current?.cycleCameraMode()}
             onToggleWalk={() => engineRef.current?.toggleOnFoot()}
             onResetVehicle={() => engineRef.current?.resetVehicle()}
+            onToggleHeadlights={() => engineRef.current?.toggleHeadlights()}
+            onToggleSignal={(mode) => engineRef.current?.toggleTurnSignal(mode)}
             onOpenSettings={() => openModal('settings')}
             onPause={() => handlePauseToggle()}
             onSwitchCharacter={(id) => engineRef.current?.switchCharacter(id)}
@@ -409,6 +427,7 @@ export function App() {
           selectedVehicleId={hud.selectedVehicleId}
           currentTune={currentTune}
           credits={hud.credits}
+          glbVehicles={hud.glbVehicles}
           onSelectVehicle={(id) => engineRef.current?.setVehicle(id)}
           onUpdateTune={handleUpdateTune}
           onResetTune={handleResetTune}
